@@ -11,19 +11,20 @@ describe('PipelineService', () => {
   let service: PipelineService;
 
   const mockLlmService = {
-    model: {
-      withStructuredOutput: jest.fn(),
-    },
+    isMock: false,
+    extract: jest.fn(),
   };
 
   const mockPeopleService = {
     findByNameAndUser: jest.fn(),
     update: jest.fn(),
     create: jest.fn(),
+    findMentionedPeople: jest.fn().mockResolvedValue([]),
   };
 
   const mockMemoriesService = {
     createMemoryEntry: jest.fn(),
+    findByContent: jest.fn().mockResolvedValue(null),
   };
 
   const mockConversationsService = {
@@ -49,6 +50,8 @@ describe('PipelineService', () => {
     service = module.get<PipelineService>(PipelineService);
 
     jest.clearAllMocks();
+    mockPeopleService.findMentionedPeople.mockResolvedValue([]);
+    mockMemoriesService.findByContent.mockResolvedValue(null);
   });
 
   describe('onModuleInit / processMessage', () => {
@@ -95,55 +98,27 @@ describe('PipelineService', () => {
   describe('extractNode', () => {
     it('should return extracted data on success', async () => {
       const extracted = {
-        people: [
-          {
-            name: 'Alice',
-            relationship: 'friend',
-            facts: ['Lives in Berlin'],
-          },
-        ],
+        people: [],
         emotional_tone: ['happy'],
         topics_discussed: ['travel'],
         key_facts: ['Alice is moving soon'],
       };
-
-      const invoke = jest.fn().mockResolvedValue(extracted);
-      const chain = { invoke };
-      const pipe = jest.fn().mockReturnValue(chain);
-
-      mockLlmService.model.withStructuredOutput.mockReturnValue({
-        __mockStructuredOutput: true,
-      });
-
-      const promptModule = await import('@langchain/core/prompts');
-      jest
-        .spyOn(promptModule.ChatPromptTemplate, 'fromMessages')
-        .mockReturnValue({ pipe } as any);
+      mockLlmService.extract.mockResolvedValue(extracted);
 
       const result = await (service as any).extractNode({
         user_id: 'user-1',
         text: 'I met Alice today',
       });
 
-      expect(mockLlmService.model.withStructuredOutput).toHaveBeenCalled();
-      expect(pipe).toHaveBeenCalled();
-      expect(invoke).toHaveBeenCalledWith({ input: 'I met Alice today' });
+      expect(mockLlmService.extract).toHaveBeenCalledWith(
+        'I met Alice today',
+        [],
+      );
       expect(result).toEqual({ extracted });
     });
 
     it('should return extraction error payload on failure', async () => {
-      const invoke = jest.fn().mockRejectedValue(new Error('llm failed'));
-      const chain = { invoke };
-      const pipe = jest.fn().mockReturnValue(chain);
-
-      mockLlmService.model.withStructuredOutput.mockReturnValue({
-        __mockStructuredOutput: true,
-      });
-
-      const promptModule = await import('@langchain/core/prompts');
-      jest
-        .spyOn(promptModule.ChatPromptTemplate, 'fromMessages')
-        .mockReturnValue({ pipe } as any);
+      mockLlmService.extract.mockRejectedValue(new Error('llm failed'));
 
       const result = await (service as any).extractNode({
         user_id: 'user-1',

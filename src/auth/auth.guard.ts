@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Request as ExpressRequest } from 'express';
-import { jwtConstants } from './auth.constants';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -21,9 +20,7 @@ export class AuthGuard implements CanActivate {
     }
 
     try {
-      const payload = await this.jwtService.verifyAsync(token, {
-        secret: jwtConstants.secret,
-      });
+      const payload = await this.jwtService.verifyAsync(token);
 
       (request as ExpressRequest & { user?: unknown }).user = payload;
     } catch {

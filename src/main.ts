@@ -1,49 +1,22 @@
 import { NestFactory } from '@nestjs/core';
+import { Logger } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
-import { Logger, ValidationPipe } from '@nestjs/common';
-import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
-import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { configureApp } from './app.setup';
+import { runMigrations } from './database/migrate';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
-  const app = await NestFactory.create(AppModule);
-  app.enableCors({ origin: 'http://localhost:3001', credentials: true });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
 
-  app.useGlobalFilters(new AllExceptionsFilter());
-  app.useGlobalInterceptors(new ResponseInterceptor());
-  // app.enableCors({
-  //   origin: (origin, callback) => {
-  //     const allowed = [
-  //       'http://localhost:3001',
-  //       'https://personalized-ai-frontend.vercel.app',
-  //     ];
-  //     const isVercelPreview =
-  //       origin &&
-  //       /^https:\/\/personalized-ai-frontend-.*\.vercel\.app$/.test(origin);
+  if (process.env.RUN_MIGRATIONS !== 'false' && process.env.DATABASE_URL) {
+    const applied = await runMigrations(process.env.DATABASE_URL);
+    logger.log(`Migrations applied: ${applied.length}`);
+  }
 
-  //     if (!origin || allowed.includes(origin) || isVercelPreview) {
-  //       callback(null, true);
-  //     } else {
-  //       callback(new Error('Not allowed by CORS'));
-  //     }
-  //   },
-  //   credentials: true,
-  // });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  configureApp(app);
 
-  app.enableCors({
-    origin: '*',
-    credentials: false,
-  });
-
-  app.useLogger(logger);
   await app.listen(process.env.PORT ?? 3000);
   logger.log(`Application running on ${await app.getUrl()}`);
 }
-bootstrap();
+void bootstrap();

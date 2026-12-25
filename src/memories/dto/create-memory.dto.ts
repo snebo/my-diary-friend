@@ -1,4 +1,11 @@
-import { IsString, IsNotEmpty, IsOptional, IsUUID, IsEnum } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsOptional,
+  IsUUID,
+  IsEnum,
+  MaxLength,
+} from 'class-validator';
 
 export enum MemoryCategory {
   FACT = 'fact',
@@ -10,6 +17,7 @@ export enum MemoryCategory {
 export class CreateMemoryDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(2000)
   content!: string;
 
   @IsEnum(MemoryCategory)
@@ -19,8 +27,4 @@ export class CreateMemoryDto {
   @IsUUID()
   @IsOptional()
   entity_id?: string;
-
-  @IsUUID()
-  @IsOptional()
-  embedding_id?: string;
 }

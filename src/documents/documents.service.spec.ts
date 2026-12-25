@@ -224,3 +224,19 @@ describe('DocumentsService', () => {
     });
   });
 });
+
+describe('DocumentsService chunkText', () => {
+  const chunk = (text: string) =>
+    (
+      DocumentsService.prototype as unknown as {
+        chunkText(t: string, s: number, o: number): string[];
+      }
+    ).chunkText(text, 1000, 200);
+
+  it('terminates when a newline sits near the start of a window', () => {
+    const chunks = chunk(`${'a'.repeat(50)}\n${'b'.repeat(2500)}`);
+
+    expect(chunks.length).toBeLessThan(10);
+    expect(chunks.join('')).toContain('b'.repeat(1000));
+  });
+});

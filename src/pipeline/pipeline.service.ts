@@ -1,7 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { StateGraph, START, END } from '@langchain/langgraph';
-import { ChatPromptTemplate } from '@langchain/core/prompts';
-import { z } from 'zod';
 import { LlmService } from '../llm/llm.service';
 import { PeopleService } from '../people/people.service';
 import { MemoriesService } from '../memories/memories.service';
@@ -36,8 +34,9 @@ export class PipelineService implements OnModuleInit {
         message_id: { value: (a, b) => b },
         text: { value: (a, b) => b },
         extracted: { value: (a, b) => b },
+        embedOriginal: { value: (a, b) => b },
         errors: { value: (a, b) => a.concat(b), default: () => [] },
-      }
+      },
     });
 
     workflow.addNode('extract', this.extractNode.bind(this));
@@ -56,39 +55,27 @@ export class PipelineService implements OnModuleInit {
   private async extractNode(state: PipelineState) {
     const start = performance.now();
     this.logger.debug(`Starting extraction for user ${state.user_id}`);
-    
-    const extractionSchema = z.object({
-      people: z.array(z.object({
-        name: z.string().min(1).max(100),
-        relationship: z.string().optional(),
-        facts: z.array(z.string()).default([]),
-      })).default([]),
-      emotional_tone: z.array(z.string()).default([]),
-      topics_discussed: z.array(z.string()).default([]),
-      key_facts: z.array(z.string()).default([]),
-    });
-
-    const prompt = ChatPromptTemplate.fromMessages([
-      ['system', 'Extract structured information from the user diary entry. Be concise and accurate.'],
-      ['user', '{input}'],
-    ]);
 
     try {
-      const modelWithStructuredOutput = (this.llmService as any).model.withStructuredOutput(extractionSchema);
-      const chain = prompt.pipe(modelWithStructuredOutput);
-      
-      const extracted = await chain.invoke({ input: state.text }) as ExtractedData;
-      
+      const known = this.llmService.isMock
+        ? (await this.peopleService.findAllForUser(state.user_id)).map(
+            (person) => person.name,
+          )
+        : [];
+      const extracted = await this.llmService.extract(state.text, known);
+
       const duration = (performance.now() - start).toFixed(2);
       this.logger.debug(`Extraction node completed in ${duration}ms`);
-      
+
       return { extracted };
     } catch (error: any) {
       const duration = (performance.now() - start).toFixed(2);
-      this.logger.error(`Extraction node failed after ${duration}ms: ${error.message}`);
-      return { 
-        extracted: null, 
-        errors: [`Extraction failed: ${error.message}`] 
+      this.logger.error(
+        `Extraction node failed after ${duration}ms: ${error.message}`,
+      );
+      return {
+        extracted: null,
+        errors: [`Extraction failed: ${error.message}`],
       };
     }
   }
@@ -106,9 +93,14 @@ export class PipelineService implements OnModuleInit {
     try {
       // 1. Process People
       for (const p of extracted.people) {
-        const existing = await this.peopleService.findByNameAndUser(p.name, user_id);
+        const existing = await this.peopleService.findByNameAndUser(
+          p.name,
+          user_id,
+        );
         if (existing) {
-          const mergedFacts = Array.from(new Set([...(existing.facts || []), ...p.facts]));
+          const mergedFacts = Array.from(
+            new Set([...(existing.facts || []), ...p.facts]),
+          );
           await this.peopleService.update(existing.id, user_id, {
             relationship: p.relationship || existing.relationship,
             facts: mergedFacts,
@@ -126,14 +118,26 @@ export class PipelineService implements OnModuleInit {
 
       // 2. Process Memory Entries & Embeddings
       const memoriesToStore = [
-        ...extracted.key_facts.map(f => ({ content: f, category: MemoryCategory.FACT })),
-        ...extracted.topics_discussed.map(t => ({ content: `Topic: ${t}`, category: MemoryCategory.FACT })),
+        ...extracted.key_facts.map((f) => ({
+          content: f,
+          category: MemoryCategory.FACT,
+        })),
+        ...extracted.topics_discussed.map((t) => ({
+          content: `Topic: ${t}`,
+          category: MemoryCategory.FACT,
+        })),
       ];
 
       for (const mem of memoriesToStore) {
         try {
-          const embedding = await this.embeddingsService.embedQuery(mem.content);
-          
+          // The same fact or topic comes up again and again; keep one copy.
+          if (await this.memoriesService.findByContent(user_id, mem.content)) {
+            continue;
+          }
+          const embedding = await this.embeddingsService.embedQuery(
+            mem.content,
+          );
+
           const embRow = await this.conversationsService.insertEmbedding({
             user_id,
             conversation_id,
@@ -143,19 +147,26 @@ export class PipelineService implements OnModuleInit {
             metadata: { category: mem.category },
           });
 
+          const [about] = await this.peopleService.findMentionedPeople(
+            user_id,
+            mem.content,
+          );
+
           await this.memoriesService.createMemoryEntry({
             user_id,
             content: mem.content,
             category: mem.category,
             embedding_id: embRow.id,
+            ...(about && { entity_id: about.id }),
           });
         } catch (e: any) {
           this.logger.warn(`Failed to store memory embedding: ${e.message}`);
         }
       }
 
-      // 3. Embed the original message
+      // 3. Embed the original message (document chunks are already stored)
       try {
+        if (state.embedOriginal === false) return {};
         const messageEmbedding = await this.embeddingsService.embedQuery(text);
         await this.conversationsService.insertEmbedding({
           user_id,
@@ -175,7 +186,9 @@ export class PipelineService implements OnModuleInit {
       return {};
     } catch (error: any) {
       const duration = (performance.now() - start).toFixed(2);
-      this.logger.error(`Store node failed after ${duration}ms: ${error.message}`);
+      this.logger.error(
+        `Store node failed after ${duration}ms: ${error.message}`,
+      );
       return { errors: [`Store failed: ${error.message}`] };
     }
   }
@@ -183,11 +196,17 @@ export class PipelineService implements OnModuleInit {
   /**
    * Public entry point for message processing
    */
-  async processMessage(user_id: string, conversation_id: string, content: string, message_id?: string) {
+  async processMessage(
+    user_id: string,
+    conversation_id: string,
+    content: string,
+    message_id?: string,
+    options: { embedOriginal?: boolean } = {},
+  ) {
     const start = performance.now();
     try {
       this.logger.log(`Starting graph execution for user ${user_id}`);
-      
+
       await this.graph.invoke({
         user_id,
         conversation_id,
@@ -195,13 +214,18 @@ export class PipelineService implements OnModuleInit {
         text: content,
         extracted: null,
         errors: [],
+        ...options,
       });
-      
+
       const duration = (performance.now() - start).toFixed(2);
-      this.logger.log(`Graph execution completed in ${duration}ms for user ${user_id}`);
+      this.logger.log(
+        `Graph execution completed in ${duration}ms for user ${user_id}`,
+      );
     } catch (error: any) {
       const duration = (performance.now() - start).toFixed(2);
-      this.logger.error(`Graph execution failed after ${duration}ms for user ${user_id}: ${error.message}`);
+      this.logger.error(
+        `Graph execution failed after ${duration}ms for user ${user_id}: ${error.message}`,
+      );
     }
   }
 }

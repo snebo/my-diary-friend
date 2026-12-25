@@ -8,6 +8,7 @@ import * as bcrypt from 'bcrypt';
 import { UsersService } from '../users/user.service';
 import { SignInDto } from './dto/sign-in.dto';
 import { SignUpDto } from './dto/sign-up.dto';
+import { User } from '../users/entities/user.entity';
 
 @Injectable()
 export class AuthService {
@@ -32,12 +33,7 @@ export class AuthService {
       name,
     });
 
-    const payload = { sub: user.id, email: user.email, name: user.name };
-
-    return {
-      access_token: await this.jwtService.signAsync(payload),
-      user,
-    };
+    return this.issueToken(user);
   }
 
   async signIn(dto: SignInDto) {
@@ -55,14 +51,17 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const payload = { sub: user.id, email: user.email, name: user.name };
+    return this.issueToken(user);
+  }
 
-    // Remove password from user object before returning
-    const { password: _, ...userWithoutPassword } = user;
+  /** Signs a token for the user. The password hash never leaves this method. */
+  async issueToken(user: User) {
+    const { password: _password, ...safeUser } = user;
+    const payload = { sub: user.id, email: user.email, name: user.name };
 
     return {
       access_token: await this.jwtService.signAsync(payload),
-      user: userWithoutPassword,
+      user: safeUser,
     };
   }
 }

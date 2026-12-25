@@ -1,4 +1,10 @@
-import { Injectable, Logger, BadRequestException, Inject, forwardRef } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  BadRequestException,
+  Inject,
+  forwardRef,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Document } from './entities/document.entity';
@@ -24,8 +30,13 @@ export class DocumentsService {
     private readonly chatGateway: ChatGateway,
   ) {}
 
-  async processDocumentUpload(userId: string, conversationId: string, file: Express.Multer.File) {
-    const conversation = await this.conversationsService.getConversationById(conversationId);
+  async processDocumentUpload(
+    userId: string,
+    conversationId: string,
+    file: Express.Multer.File,
+  ) {
+    const conversation =
+      await this.conversationsService.getConversationById(conversationId);
     if (!conversation || conversation.user_id !== userId) {
       throw new BadRequestException('Conversation not found or access denied');
     }
@@ -53,17 +64,24 @@ export class DocumentsService {
     };
   }
 
-  private async handleBackgroundProcessing(userId: string, conversationId: string, doc: Document, content: string) {
+  private async handleBackgroundProcessing(
+    userId: string,
+    conversationId: string,
+    doc: Document,
+    content: string,
+  ) {
     const start = performance.now();
     try {
-      this.logger.log(`Starting background processing for document: ${doc.name}`);
-      
+      this.logger.log(
+        `Starting background processing for document: ${doc.name}`,
+      );
+
       const chunks = this.chunkText(content, 1000, 200);
       const totalChunks = chunks.length;
 
       for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
-        
+
         try {
           const embedding = await this.embeddingsService.embedQuery(chunk);
 
@@ -84,16 +102,24 @@ export class DocumentsService {
           });
 
           // Trigger pipeline for knowledge extraction from this chunk
-          await this.pipelineService.processMessage(userId, conversationId, chunk);
+          await this.pipelineService.processMessage(
+            userId,
+            conversationId,
+            chunk,
+            undefined,
+            { embedOriginal: false },
+          );
         } catch (e: any) {
-          this.logger.error(`Failed to process chunk ${i} of ${doc.name}: ${e.message}`);
+          this.logger.error(
+            `Failed to process chunk ${i} of ${doc.name}: ${e.message}`,
+          );
         }
       }
 
       // Generate Summary
       const summary = await this.llmService.generateCompletion(
         `Please provide a very brief summary (2-3 sentences) of the following document titled "${doc.name}":\n\n${content.slice(0, 3000)}`,
-        'Document processing context'
+        'Document processing context',
       );
 
       const assistantMsg = await this.conversationsService.addMessage(
@@ -101,25 +127,32 @@ export class DocumentsService {
         userId,
         'assistant',
         `I've finished processing your document: **${doc.name}**. Here's a brief summary:\n\n${summary}`,
-        { 
-          documentId: doc.id, 
+        {
+          documentId: doc.id,
           type: 'document_summary',
-          file_name: doc.name 
-        }
+          file_name: doc.name,
+        },
       );
 
       this.chatGateway.emitToUser(userId, 'chat:complete', {
         requestId: `doc-upload-${doc.id}`,
+        conversationId,
         messageId: assistantMsg.id,
         content: assistantMsg.content,
       });
 
       const duration = (performance.now() - start).toFixed(2);
-      this.logger.log(`Document processing completed in ${duration}ms: ${doc.name}`);
+      this.logger.log(
+        `Document processing completed in ${duration}ms: ${doc.name}`,
+      );
     } catch (error: any) {
       const duration = (performance.now() - start).toFixed(2);
-      this.logger.error(`Document processing failed after ${duration}ms: ${error.message}`);
+      this.logger.error(
+        `Document processing failed after ${duration}ms: ${error.message}`,
+      );
       this.chatGateway.emitToUser(userId, 'chat:error', {
+        requestId: `doc-upload-${doc.id}`,
+        conversationId,
         message: `Failed to process document: ${doc.name}`,
       });
     }
@@ -139,10 +172,10 @@ export class DocumentsService {
       const chunk = text.slice(start, end).trim();
       if (chunk) chunks.push(chunk);
 
-      start = end - overlap;
-      if (start < 0) start = 0;
-      if (start >= text.length) break;
-      if (overlap >= size) start = end;
+      if (end >= text.length) break;
+      // Always move forward: an early newline used to send start backwards,
+      // which looped forever on some uploads.
+      start = end - overlap > start ? end - overlap : end;
     }
 
     return chunks;

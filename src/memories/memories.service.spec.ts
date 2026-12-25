@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { MemoriesService } from './memories.service';
 import { MemoryEntry } from './entities/memory-entry.entity';
+import { MessageEmbedding } from '../conversations/entities/message-embedding.entity';
+import { PeopleService } from '../people/people.service';
 
 describe('MemoriesService', () => {
   let service: MemoriesService;
@@ -19,6 +21,13 @@ describe('MemoriesService', () => {
         {
           provide: getRepositoryToken(MemoryEntry),
           useValue: mockMemoryRepo,
+        },
+        { provide: getRepositoryToken(MessageEmbedding), useValue: {} },
+        {
+          provide: PeopleService,
+          useValue: {
+            findById: jest.fn().mockResolvedValue({ id: 'person-1' }),
+          },
         },
       ],
     }).compile();
@@ -89,6 +98,7 @@ describe('MemoriesService', () => {
 
     expect(mockMemoryRepo.find).toHaveBeenCalledWith({
       where: { user_id: 'user-1' },
+      order: { created_at: 'DESC' },
     });
     expect(result).toEqual(memories);
   });

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Conversation } from './entities/conversation.entity';
@@ -36,7 +36,29 @@ export class ConversationsService {
   }
 
   async getAllConversations(user_id: string): Promise<Conversation[] | null> {
-    return this.conversationRepo.find({ where: { user_id } });
+    return this.conversationRepo.find({
+      where: { user_id },
+      order: { updated_at: 'DESC' },
+    });
+  }
+
+  /**
+   * Returns the conversation only if it belongs to the user. Someone else's
+   * conversation is reported as missing so that ids cannot be probed.
+   */
+  async getOwned(id: string, user_id: string): Promise<Conversation> {
+    const conversation = await this.conversationRepo.findOne({
+      where: { id, user_id },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    return conversation;
+  }
+
+  /** Deletes the conversation; messages and embeddings cascade. */
+  async deleteConversation(id: string, user_id: string) {
+    await this.getOwned(id, user_id);
+    await this.conversationRepo.delete({ id, user_id });
+    return { deleted: true };
   }
 
   async addMessage(
@@ -53,7 +75,12 @@ export class ConversationsService {
       content,
       metadata,
     });
-    return this.messageRepo.save(message);
+    const saved = await this.messageRepo.save(message);
+    await this.conversationRepo.update(
+      { id: conversation_id },
+      { updated_at: new Date() },
+    );
+    return saved;
   }
 
   async listMessages(conversation_id: string): Promise<ConversationMessage[]> {

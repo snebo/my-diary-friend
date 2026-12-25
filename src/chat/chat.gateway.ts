@@ -14,7 +14,17 @@ import { ConversationsService } from '../conversations/conversations.service';
 import { LlmService } from '../llm/llm.service';
 import { RetrievalService } from '../retrieval/retrieval.service';
 import { PipelineService } from '../pipeline/pipeline.service';
-import { IsString, IsNotEmpty, IsUUID, IsObject, IsOptional } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsUUID,
+  IsObject,
+  IsOptional,
+  MaxLength,
+} from 'class-validator';
+
+const MESSAGES_PER_MINUTE = 20;
+const HISTORY_MESSAGES = 10;
 
 class ChatSendDto {
   @IsUUID()
@@ -23,10 +33,12 @@ class ChatSendDto {
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(4000)
   content!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   requestId!: string;
 
   @IsObject()
@@ -34,17 +46,15 @@ class ChatSendDto {
   metadata?: any;
 }
 
-@WebSocketGateway({
-  cors: {
-    origin: '*',
-  },
-})
+// CORS origins are applied by the adapter in app.setup.ts.
+@WebSocketGateway()
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;
 
   private readonly logger = new Logger(ChatGateway.name);
   private connectedSockets: Map<string, Socket[]> = new Map();
+  private recentSends: Map<string, number[]> = new Map();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -56,14 +66,13 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   async handleConnection(client: Socket) {
     try {
-      const token = this.extractToken(client);
-      if (!token) {
+      const userId = await this.authenticate(client);
+      if (!userId) {
         client.disconnect();
         return;
       }
-      const payload = await this.jwtService.verifyAsync(token);
-      client.data.userId = payload.sub;
-      
+      const payload = { sub: userId };
+
       const userSockets = this.connectedSockets.get(payload.sub) || [];
       userSockets.push(client);
       this.connectedSockets.set(payload.sub, userSockets);
@@ -94,7 +103,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   emitToUser(userId: string, event: string, payload: any) {
     const sockets = this.connectedSockets.get(userId);
     if (sockets) {
-      sockets.forEach(s => s.emit(event, payload));
+      sockets.forEach((s) => s.emit(event, payload));
     }
   }
 
@@ -104,9 +113,27 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() dto: ChatSendDto,
   ) {
-    const userId = client.data.userId;
+    // The client may send before the connection handler has finished.
+    const userId = client.data.userId ?? (await this.authenticate(client));
+    const fail = (message: string) =>
+      client.emit('chat:error', {
+        requestId: dto.requestId,
+        conversationId: dto.conversationId,
+        message,
+      });
+
+    if (!userId) return fail('Not signed in');
+    if (!this.allowSend(userId)) {
+      return fail('You are sending messages too quickly. Wait a moment.');
+    }
 
     try {
+      // Only the owner may write into (or recall from) a conversation.
+      await this.conversationsService.getOwned(dto.conversationId, userId);
+      const history = (
+        await this.conversationsService.listMessages(dto.conversationId)
+      ).slice(-HISTORY_MESSAGES);
+
       // 1. Save user message
       const userMsg = await this.conversationsService.addMessage(
         dto.conversationId,
@@ -119,9 +146,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       // 2. Trigger Pipeline asynchronously
       this.pipelineService
         .processMessage(userId, dto.conversationId, dto.content, userMsg.id)
-        .catch((err) => this.logger.error(`Async pipeline trigger failed: ${err.message}`));
+        .catch((err) =>
+          this.logger.error(`Async pipeline trigger failed: ${err.message}`),
+        );
 
-      client.emit('chat:ack', { requestId: dto.requestId, status: 'processing' });
+      client.emit('chat:ack', {
+        requestId: dto.requestId,
+        conversationId: dto.conversationId,
+        status: 'processing',
+      });
 
       // 3. Perform Retrieval
       const retrievalResult = await this.retrievalService.getContext(
@@ -132,62 +165,85 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
       // 4. Start AI Streaming with Context
       let fullResponse = '';
-      
-      this.llmService.streamChat(dto.content, retrievalResult.context.combined).subscribe({
-        next: (chunk) => {
-          fullResponse += chunk;
-          client.emit('chat:chunk', {
-            requestId: dto.requestId,
-            chunk,
-          });
-        },
-        complete: async () => {
-          const cleanResponse = fullResponse.trim().replace(/\\n/g, '\n').replace(/\\"/g, '"');
 
-          // 5. Save assistant response
-          const assistantMsg = await this.conversationsService.addMessage(
-            dto.conversationId,
-            userId,
-            'assistant',
-            cleanResponse,
-            { 
+      this.llmService
+        .streamChat(dto.content, retrievalResult, history)
+        .subscribe({
+          next: (chunk) => {
+            fullResponse += chunk;
+            client.emit('chat:chunk', {
               requestId: dto.requestId,
-              retrieval_meta: retrievalResult.meta 
-            },
-          );
+              conversationId: dto.conversationId,
+              chunk,
+            });
+          },
+          complete: async () => {
+            const cleanResponse = fullResponse
+              .trim()
+              .replace(/\\n/g, '\n')
+              .replace(/\\"/g, '"');
 
-          // 6. Emit completion
-          client.emit('chat:complete', {
-            requestId: dto.requestId,
-            messageId: assistantMsg.id,
-            content: cleanResponse,
-          });
+            // 5. Save assistant response
+            const assistantMsg = await this.conversationsService.addMessage(
+              dto.conversationId,
+              userId,
+              'assistant',
+              cleanResponse,
+              {
+                requestId: dto.requestId,
+                retrieval_meta: retrievalResult.meta,
+              },
+            );
 
-          this.logger.log(`AI Response complete for request ${dto.requestId}`);
-        },
-        error: (err) => {
-          this.logger.error(`Stream error: ${err.message}`);
-          client.emit('chat:error', {
-            requestId: dto.requestId,
-            message: 'Error during generation',
-          });
-        },
-      });
+            // 6. Emit completion
+            client.emit('chat:complete', {
+              requestId: dto.requestId,
+              conversationId: dto.conversationId,
+              messageId: assistantMsg.id,
+              content: cleanResponse,
+              metadata: assistantMsg.metadata,
+            });
 
+            this.logger.log(
+              `AI Response complete for request ${dto.requestId}`,
+            );
+          },
+          error: (err) => {
+            this.logger.error(`Stream error: ${err.message}`);
+            fail('Error during generation');
+          },
+        });
     } catch (error: any) {
       this.logger.error(`Failed to handle chat:send: ${error.message}`);
-      client.emit('chat:error', {
-        requestId: dto.requestId,
-        message: 'Failed to process message',
-      });
+      fail('Failed to process message');
     }
   }
 
-  private extractToken(client: Socket): string | undefined {
-    const tokenFromQuery = client.handshake.query?.token as string;
-    if (tokenFromQuery) return tokenFromQuery;
-    const authHeader = client.handshake.headers['authorization'];
-    if (authHeader?.startsWith('Bearer ')) return authHeader.split(' ')[1];
-    return undefined;
+  private async authenticate(client: Socket): Promise<string | undefined> {
+    const header = client.handshake.headers['authorization'];
+    // Not the query string: URLs end up in server and proxy logs.
+    const token =
+      (client.handshake.auth?.token as string | undefined) ??
+      (header?.startsWith('Bearer ') ? header.slice(7) : undefined);
+    if (!token) return undefined;
+
+    try {
+      const payload = await this.jwtService.verifyAsync(token);
+      client.data.userId = payload.sub;
+      return payload.sub;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private allowSend(userId: string): boolean {
+    const now = Date.now();
+    const recent = (this.recentSends.get(userId) ?? []).filter(
+      (time) => now - time < 60_000,
+    );
+    const allowed = recent.length < MESSAGES_PER_MINUTE;
+    if (allowed) recent.push(now);
+    this.recentSends.set(userId, recent);
+    return allowed;
   }
 }

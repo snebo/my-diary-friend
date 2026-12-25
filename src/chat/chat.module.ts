@@ -6,12 +6,7 @@ import { RetrievalModule } from '../retrieval/retrieval.module';
 import { PipelineModule } from '../pipeline/pipeline.module';
 
 @Module({
-  imports: [
-    ConversationsModule,
-    LlmModule,
-    RetrievalModule,
-    PipelineModule,
-  ],
+  imports: [ConversationsModule, LlmModule, RetrievalModule, PipelineModule],
   providers: [ChatGateway],
   exports: [ChatGateway],
 })

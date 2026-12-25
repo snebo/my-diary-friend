@@ -60,10 +60,21 @@ Migrations in `supabase/migrations` are applied on startup (`RUN_MIGRATIONS=fals
 | `CORS_ORIGINS` | Comma-separated web app origins |
 | `LLM_PROVIDER` | `gemini` (default) or `mock` |
 | `GOOGLE_API_KEY`, `GOOGLE_MODEL_NAME` | Needed for `gemini` |
+| `LLM_DAILY_CALL_LIMIT` | Model calls allowed per day, default 500, `0` for no limit |
 | `EMBEDDINGS_PROVIDER` | `local` (default, runs a model in process) or `hash` |
 | `DEMO_MODE` | `true` enables throwaway sample diaries |
 
 The two embedding providers produce vectors that are not comparable. Pick one per database.
+
+## Keeping model usage low
+
+- A chat message costs one call for the reply and one for extraction; greetings and bare
+  questions skip extraction
+- Documents are extracted in batches of 12,000 characters, and re-uploading a file to the
+  same chat costs nothing
+- History and recalled context are capped by length and deduplicated
+- Output length, retries and thinking are limited, and each call logs its token count
+- Embeddings run in the app, not through the API
 
 ## API
 

@@ -31,6 +31,7 @@ describe('DocumentsService', () => {
   const mockDocumentRepo = {
     create: jest.fn(),
     save: jest.fn(),
+    find: jest.fn().mockResolvedValue([]),
   };
 
   const mockConversationsService = {
@@ -206,6 +207,7 @@ describe('DocumentsService', () => {
         file_size: 100,
         metadata: {
           conversationId: '11111111-1111-1111-1111-111111111111',
+          sha256: expect.any(String),
         },
       });
 
@@ -238,5 +240,31 @@ describe('DocumentsService chunkText', () => {
 
     expect(chunks.length).toBeLessThan(10);
     expect(chunks.join('')).toContain('b'.repeat(1000));
+  });
+});
+
+describe('DocumentsService model usage', () => {
+  it('extracts a 50 KB file in five calls', async () => {
+    const processMessage = jest.fn();
+    const service = new DocumentsService(
+      { save: jest.fn() } as never,
+      {
+        insertEmbedding: jest.fn(),
+        addMessage: jest.fn().mockResolvedValue({}),
+      } as never,
+      { embedQuery: jest.fn().mockResolvedValue([0]) } as never,
+      { processMessage } as never,
+      { generateCompletion: jest.fn().mockResolvedValue('summary') } as never,
+      { emitToUser: jest.fn() } as never,
+    );
+
+    await (service as any).handleBackgroundProcessing(
+      'user-1',
+      'conv-1',
+      { id: 'doc-1', name: 'big.txt', metadata: {} },
+      'word '.repeat(10_240),
+    );
+
+    expect(processMessage).toHaveBeenCalledTimes(5);
   });
 });

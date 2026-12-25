@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ChatGoogle } from '@langchain/google';
 import {
@@ -11,10 +11,13 @@ import type { ExtractedData } from '../pipeline/pipeline.types';
 import type { RetrievalContextResult } from '../retrieval/retrieval.service';
 import { mockExtract, mockReply, mockSummary } from './mock-llm';
 
-export interface HistoryMessage {
-  role: string;
-  content: string;
-}
+import {
+  compactContext,
+  DailyCallLimit,
+  HistoryMessage,
+  trimHistory,
+  worthExtracting,
+} from './token-budget';
 
 const extractionSchema = z.object({
   people: z
@@ -33,8 +36,11 @@ const extractionSchema = z.object({
 
 @Injectable()
 export class LlmService implements OnModuleInit {
-  public model?: ChatGoogle;
+  private readonly logger = new Logger(LlmService.name);
+  private model?: ChatGoogle;
+  private extractionModel?: ChatGoogle;
   private chatPrompt!: ChatPromptTemplate;
+  private dailyLimit!: DailyCallLimit;
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -45,13 +51,11 @@ export class LlmService implements OnModuleInit {
   onModuleInit() {
     if (this.isMock) return;
 
-    this.model = new ChatGoogle({
-      apiKey: this.configService.getOrThrow<string>('GOOGLE_API_KEY'),
-      model:
-        this.configService.get<string>('GOOGLE_MODEL_NAME') ||
-        'gemini-2.5-flash-lite',
-      maxOutputTokens: 2048,
-    });
+    this.dailyLimit = new DailyCallLimit(
+      Number(this.configService.get('LLM_DAILY_CALL_LIMIT') ?? 500),
+    );
+    this.model = this.createModel(700);
+    this.extractionModel = this.createModel(4096);
 
     // Define the prompt template with system and user messages
     this.chatPrompt = ChatPromptTemplate.fromMessages([
@@ -72,6 +76,33 @@ export class LlmService implements OnModuleInit {
     ]);
   }
 
+  private createModel(maxOutputTokens: number): ChatGoogle {
+    const model =
+      this.configService.get<string>('GOOGLE_MODEL_NAME') ||
+      'gemini-2.5-flash-lite';
+    return new ChatGoogle({
+      apiKey: this.configService.getOrThrow<string>('GOOGLE_API_KEY'),
+      model,
+      maxOutputTokens,
+      // Every retry uses quota, so allow at most one.
+      maxRetries: 1,
+      // Thinking tokens are billed and are not needed for a diary chat.
+      ...(model.startsWith('gemini-2.5-flash') && { thinkingBudget: 0 }),
+      callbacks: [
+        {
+          handleLLMEnd: (output: any) => {
+            const usage = output.generations?.[0]?.[0]?.message?.usage_metadata;
+            if (usage) {
+              this.logger.log(
+                `Tokens: ${usage.input_tokens} in, ${usage.output_tokens} out`,
+              );
+            }
+          },
+        },
+      ],
+    });
+  }
+
   /** Streams the reply to a diary entry, a few words at a time. */
   streamChat(
     input: string,
@@ -88,11 +119,13 @@ export class LlmService implements OnModuleInit {
               await new Promise((resolve) => setTimeout(resolve, 15));
             }
           } else {
+            this.dailyLimit.take();
+            const recent = trimHistory(history);
             const chain = this.chatPrompt.pipe(this.model!);
             const stream = await chain.stream({
               input,
-              retrieval_context: retrieval.context.combined,
-              history: history.map(
+              retrieval_context: compactContext(input, retrieval, recent),
+              history: recent.map(
                 (message) =>
                   [
                     message.role === 'assistant' ? 'ai' : 'human',
@@ -114,18 +147,11 @@ export class LlmService implements OnModuleInit {
   }
 
   /** Generates a single completion (used for document summaries). */
-  async generateCompletion(
-    input: string,
-    retrieval_context: string,
-  ): Promise<string> {
+  async generateCompletion(input: string): Promise<string> {
     if (this.isMock) return mockSummary(input);
 
-    const chain = this.chatPrompt.pipe(this.model!);
-    const response = await chain.invoke({
-      input,
-      retrieval_context,
-      history: [],
-    });
+    this.dailyLimit.take();
+    const response = await this.model!.invoke(input);
     return response.content as string;
   }
 
@@ -135,6 +161,15 @@ export class LlmService implements OnModuleInit {
     knownNames: string[] = [],
   ): Promise<ExtractedData> {
     if (this.isMock) return mockExtract(text, knownNames);
+    if (!worthExtracting(text)) {
+      return {
+        people: [],
+        emotional_tone: [],
+        topics_discussed: [],
+        key_facts: [],
+      };
+    }
+    this.dailyLimit.take();
 
     const prompt = ChatPromptTemplate.fromMessages([
       [
@@ -144,7 +179,7 @@ export class LlmService implements OnModuleInit {
       ['user', '{input}'],
     ]);
     const chain = prompt.pipe(
-      this.model!.withStructuredOutput(extractionSchema),
+      this.extractionModel!.withStructuredOutput(extractionSchema),
     );
     return (await chain.invoke({ input: text })) as ExtractedData;
   }

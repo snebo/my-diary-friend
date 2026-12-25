@@ -12,6 +12,7 @@ import { Logger, UsePipes, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConversationsService } from '../conversations/conversations.service';
 import { LlmService } from '../llm/llm.service';
+import { LlmLimitError } from '../llm/token-budget';
 import { RetrievalService } from '../retrieval/retrieval.service';
 import { PipelineService } from '../pipeline/pipeline.service';
 import {
@@ -210,7 +211,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
           },
           error: (err) => {
             this.logger.error(`Stream error: ${err.message}`);
-            fail('Error during generation');
+            fail(
+              err instanceof LlmLimitError
+                ? err.message
+                : 'Error during generation',
+            );
           },
         });
     } catch (error: any) {

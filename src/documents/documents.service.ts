@@ -13,7 +13,12 @@ import { EmbeddingsService } from '../embeddings/embeddings.service';
 import { PipelineService } from '../pipeline/pipeline.service';
 import { LlmService } from '../llm/llm.service';
 import { ChatGateway } from '../chat/chat.gateway';
+import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
+
+// Facts are extracted from a document in large batches: a 50 KB file is at
+// most five model calls instead of one per 1,000-character chunk.
+const EXTRACTION_BATCH_CHARS = 12_000;
 
 @Injectable()
 export class DocumentsService {
@@ -46,12 +51,35 @@ export class DocumentsService {
       throw new BadRequestException('File is empty');
     }
 
+    // The same file in the same chat was already processed: spend nothing.
+    const sha256 = createHash('sha256').update(content).digest('hex');
+    const earlier = await this.documentRepo.find({
+      where: { user_id: userId },
+    });
+    const duplicate = earlier.find(
+      (d) =>
+        d.metadata?.sha256 === sha256 &&
+        d.metadata?.conversationId === conversationId &&
+        d.metadata?.processed,
+    );
+    if (duplicate) {
+      this.chatGateway.emitToUser(userId, 'chat:complete', {
+        requestId: `doc-upload-${duplicate.id}`,
+        conversationId,
+        content: `I've already read **${file.originalname}** in this chat.`,
+      });
+      return {
+        message: 'This file was already processed.',
+        documentId: duplicate.id,
+      };
+    }
+
     const doc = this.documentRepo.create({
       user_id: userId,
       name: file.originalname,
       file_type: file.mimetype,
       file_size: file.size,
-      metadata: { conversationId },
+      metadata: { conversationId, sha256 },
     });
     await this.documentRepo.save(doc);
 
@@ -100,15 +128,6 @@ export class DocumentsService {
               mime_type: doc.file_type,
             },
           });
-
-          // Trigger pipeline for knowledge extraction from this chunk
-          await this.pipelineService.processMessage(
-            userId,
-            conversationId,
-            chunk,
-            undefined,
-            { embedOriginal: false },
-          );
         } catch (e: any) {
           this.logger.error(
             `Failed to process chunk ${i} of ${doc.name}: ${e.message}`,
@@ -116,10 +135,19 @@ export class DocumentsService {
         }
       }
 
+      for (let i = 0; i < content.length; i += EXTRACTION_BATCH_CHARS) {
+        await this.pipelineService.processMessage(
+          userId,
+          conversationId,
+          content.slice(i, i + EXTRACTION_BATCH_CHARS),
+          undefined,
+          { embedOriginal: false },
+        );
+      }
+
       // Generate Summary
       const summary = await this.llmService.generateCompletion(
         `Please provide a very brief summary (2-3 sentences) of the following document titled "${doc.name}":\n\n${content.slice(0, 3000)}`,
-        'Document processing context',
       );
 
       const assistantMsg = await this.conversationsService.addMessage(
@@ -133,6 +161,11 @@ export class DocumentsService {
           file_name: doc.name,
         },
       );
+
+      await this.documentRepo.save({
+        ...doc,
+        metadata: { ...doc.metadata, processed: true },
+      });
 
       this.chatGateway.emitToUser(userId, 'chat:complete', {
         requestId: `doc-upload-${doc.id}`,

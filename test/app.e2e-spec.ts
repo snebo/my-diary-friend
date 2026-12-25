@@ -158,6 +158,28 @@ describe('Diary API (e2e)', () => {
       .expect(201);
   });
 
+  it('does not process the same file twice', async () => {
+    const upload = async () =>
+      (
+        await api()
+          .post(`/conversations/${alice.conversationId}/upload`)
+          .set(auth(alice))
+          .attach(
+            'file',
+            Buffer.from('A short note about the garden.'),
+            'n.txt',
+          )
+          .expect(201)
+      ).body.data;
+
+    const first = await upload();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const second = await upload();
+
+    expect(second.documentId).toBe(first.documentId);
+    expect(second.message).toContain('already processed');
+  });
+
   it('lets the owner forget a memory and delete a conversation', async () => {
     const memories = await api().get('/memories').set(auth(alice)).expect(200);
     const [memory] = memories.body.data;

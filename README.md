@@ -1,5 +1,7 @@
 # My Diary Friend
 
+**Live demo:** https://personalized-ai-frontend.vercel.app (click "Try the demo"; replies are simulated, and the free server can take a minute to wake)
+
 A diary you can talk to. You write to it like a chat; it picks out the people and facts you
 mention, stores them with vector embeddings, and brings them back when they matter.
 

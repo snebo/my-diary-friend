@@ -13,6 +13,7 @@ describe('ConversationsService', () => {
     save: jest.fn(),
     findOne: jest.fn(),
     find: jest.fn(),
+    update: jest.fn(),
   };
 
   const mockMessageRepo = {
@@ -105,6 +106,7 @@ describe('ConversationsService', () => {
 
     expect(mockConversationRepo.find).toHaveBeenCalledWith({
       where: { user_id: 'user-1' },
+      order: { updated_at: 'DESC' },
     });
     expect(result).toEqual(conversations);
   });

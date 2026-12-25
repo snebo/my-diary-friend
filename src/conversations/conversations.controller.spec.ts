@@ -13,6 +13,7 @@ describe('ConversationsController', () => {
     addMessage: jest.fn(),
     listMessages: jest.fn(),
     getAllConversations: jest.fn(),
+    getOwned: jest.fn(),
   };
 
   const mockAuthGuard: CanActivate = {
@@ -62,7 +63,9 @@ describe('ConversationsController', () => {
 
     mockConversationsService.getConversationById.mockResolvedValue(expected);
 
-    const result = await controller.findOne('conv-1');
+    const result = await controller.findOne('conv-1', {
+      user: { sub: 'user-1' },
+    });
 
     expect(mockConversationsService.getConversationById).toHaveBeenCalledWith(
       'conv-1',
@@ -101,7 +104,9 @@ describe('ConversationsController', () => {
 
     mockConversationsService.listMessages.mockResolvedValue(expected);
 
-    const result = await controller.listMessages('conv-1');
+    const result = await controller.listMessages('conv-1', {
+      user: { sub: 'user-1' },
+    });
 
     expect(mockConversationsService.listMessages).toHaveBeenCalledWith(
       'conv-1',
@@ -124,5 +129,17 @@ describe('ConversationsController', () => {
       'user-1',
     );
     expect(result).toEqual(expected);
+  });
+
+  it('does not list messages of a conversation the user does not own', async () => {
+    mockConversationsService.getOwned.mockRejectedValueOnce(
+      new Error('Conversation not found'),
+    );
+    mockConversationsService.listMessages.mockClear();
+
+    await expect(
+      controller.listMessages('conv-1', { user: { sub: 'intruder' } }),
+    ).rejects.toThrow('Conversation not found');
+    expect(mockConversationsService.listMessages).not.toHaveBeenCalled();
   });
 });

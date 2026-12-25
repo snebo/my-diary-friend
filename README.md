@@ -1,98 +1,117 @@
-# My Diary Friend 📖🤖
+# My Diary Friend
 
-**My Diary Friend** is an intelligent, privacy-focused diary and personal assistant built with NestJS. It leverages advanced Large Language Models (LLMs) and vector embeddings to help you capture, organize, and retrieve your thoughts and memories with ease.
+A diary you can talk to. You write to it like a chat; it picks out the people and facts you
+mention, stores them with vector embeddings, and brings them back when they matter.
 
-## Key Capabilities 🚀
+This is the API. The web app is
+[personalized_ai_frontend](https://github.com/snebo/personalized_ai_frontend).
 
-- **Intelligent Conversations**: Chat with your diary to record new entries, ask about past memories, or get insights into your life.
-- **Semantic Retrieval**: Uses `gte-small` vector embeddings to find relevant memories based on meaning, not just keywords.
-- **Multi-Source Integration**: Support for documents, conversations, and personal memories.
-- **Robust Architecture**: Built with NestJS for scalability and maintainability.
-- **Database Power**: Integrated with Supabase and PostgreSQL with `pgvector` for efficient storage and semantic search.
-- **LLM-Powered Insights**: Seamlessly integrates with models like Google Gemini (via LangChain) for natural language understanding and generation.
-- **Privacy First**: Designed for local development and self-hosting with Docker.
+## What it does
 
-## Tech Stack 🛠️
+- **Streaming chat** over Socket.IO, with the last few messages and relevant memories as context
+- **Recall** with pgvector similarity search, scoped to the signed-in user
+- **Extraction pipeline** (LangGraph) that turns entries into people, facts and topics
+- **Document upload** (`.txt`, `.md`, up to 50 KB): chunked, embedded and summarised
+- **Forgetting**: delete a conversation, a memory or a person
+- **Demo mode**: each visitor gets a private sample diary that expires after 24 hours
+- **Runs without API keys** using a rule-based mock model and keyword embeddings
 
-- **Framework**: [NestJS](https://nestjs.com/)
-- **Language**: [TypeScript](https://www.typescriptlang.org/) (Compatible with TypeScript 6)
-- **Database**: [PostgreSQL](https://www.postgresql.org/) with [pgvector](https://github.com/pgvector/pgvector)
-- **Auth & Services**: [Supabase](https://supabase.com/)
-- **LLM Orchestration**: [LangChain](https://js.langchain.com/)
-- **Embeddings**: Hugging Face `gte-small`
-- **Containerization**: [Docker](https://www.docker.com/) & [Docker Compose](https://docs.docker.com/compose/)
+## Stack
 
----
+NestJS 11, TypeScript, PostgreSQL + pgvector, TypeORM, LangChain / LangGraph, Google Gemini,
+Transformers.js (all-MiniLM-L6-v2), Socket.IO, JWT, Jest.
 
-## Getting Started with Docker 🐳
+## How a message flows
 
-The easiest way to get the project up and running is using Docker. This will set up the database and the application environment for you.
-
-### 1. Prerequisites
-- [Docker](https://docs.docker.com/get-docker/)
-- [Docker Compose](https://docs.docker.com/compose/install/)
-
-### 2. Configuration
-Copy the example environment file and update it with your own keys (especially your `GOOGLE_API_KEY`):
-
-```bash
-cp .env.example .env
+```
+client ── chat:send ──> gateway ── ownership + rate check ── save message
+                          │
+                          ├─> retrieval: embed, vector search, look up people ─> LLM ─> chat:chunk … chat:complete
+                          │
+                          └─> pipeline (in the background): extract ─> people, memories, embeddings
 ```
 
-### 3. Run the Application
-Start the environment with a single command:
+## Quick start
+
+With Docker (database and API, no keys needed):
 
 ```bash
 docker compose up --build
 ```
 
-This command will:
-1.  Set up a PostgreSQL database with `pgvector` enabled.
-2.  Install all necessary project dependencies using `pnpm`.
-3.  **Automatically download the `gte-small` model** from Hugging Face into the `hf_models` folder.
-4.  **Run automated tests** to ensure everything is correctly configured.
-5.  Start the NestJS application in **development mode** (with live-reload).
-
-The application will be accessible at: `http://localhost:3000` (or whatever port you set in your `.env`).
-
----
-
-## Development Workflow 🛠️
-
-### Manual Setup (Optional)
-If you prefer to run the project locally without Docker:
-
-1.  **Install Dependencies**:
-    ```bash
-    pnpm install
-    ```
-2.  **Ensure PostgreSQL with pgvector is running**.
-3.  **Download the Model**: The project expects the `gte-small` model files to be in `hf_models/models/gte-small`.
-4.  **Run Tests**:
-    ```bash
-    pnpm test
-    ```
-5.  **Start Development Mode**:
-    ```bash
-    pnpm start:dev
-    ```
-
----
-
-## Example Files 📄
-
--   **.env.example**: A template for all required environment variables.
--   **docker-compose.yml.example**: A fully commented version of the Docker Compose configuration, explaining each service and its setup.
-
-## Testing 🧪
-
-Tests are automatically run during the Docker build process and every time the container starts. You can also run them manually:
+Or with your own Postgres that has pgvector:
 
 ```bash
-# Inside the container or locally
-pnpm run test
+cp .env.example .env      # set DATABASE_URL and JWT_SECRET
+pnpm install
+pnpm start:dev
 ```
 
-## License 📜
+Migrations in `supabase/migrations` are applied on startup (`RUN_MIGRATIONS=false` to skip).
 
-This project is [UNLICENSED](LICENSE).
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres with pgvector (required) |
+| `JWT_SECRET` | Signs sessions, at least 16 characters (required) |
+| `CORS_ORIGINS` | Comma-separated web app origins |
+| `LLM_PROVIDER` | `gemini` (default) or `mock` |
+| `GOOGLE_API_KEY`, `GOOGLE_MODEL_NAME` | Needed for `gemini` |
+| `EMBEDDINGS_PROVIDER` | `local` (default, runs a model in process) or `hash` |
+| `DEMO_MODE` | `true` enables throwaway sample diaries |
+
+The two embedding providers produce vectors that are not comparable. Pick one per database.
+
+## API
+
+All routes except `/`, `/health`, `/auth/*` and `/demo/*` need `Authorization: Bearer <token>`.
+
+| Method and path | What it does |
+| --- | --- |
+| `POST /auth/sign-up`, `POST /auth/sign-in` | Get a token |
+| `GET /demo/config`, `POST /demo/session` | Demo availability, start a demo diary |
+| `GET, POST /conversations` | List and create conversations |
+| `GET, DELETE /conversations/:id` | Read or delete one |
+| `GET, POST /conversations/:id/messages` | Read or add messages |
+| `POST /conversations/:id/upload` | Upload a document (multipart field `file`) |
+| `GET /people?q=`, `POST /people` | List, search and add people |
+| `GET, PATCH, DELETE /people/:id` | One person |
+| `GET, POST /memories`, `DELETE /memories/:id` | Memories |
+| `GET /memories/entity/:id` | Memories about a person |
+| `POST /retrieval/context` | See what would be recalled for a message |
+
+**WebSocket:** connect with `io(url, { auth: { token } })`, send
+`chat:send { conversationId, content, requestId }`, and listen for `chat:ack`, `chat:chunk`,
+`chat:complete` and `chat:error`.
+
+## Privacy and security
+
+- Every read and write is checked against the signed-in user; other users' records return 404
+- Passwords are hashed with bcrypt and never returned
+- Sign-in, demo, upload and chat are rate limited
+- Entries are stored unencrypted in your database, and with `LLM_PROVIDER=gemini` they are sent to Google
+- Deleting a conversation removes its messages and embeddings. Facts already saved as
+  memories or people stay until you delete them
+
+## Tests
+
+```bash
+pnpm test
+E2E_DATABASE_URL=postgresql://postgres:postgres@localhost:54322/postgres pnpm test:e2e
+```
+
+The end-to-end tests write to the database, so point them at a throwaway one.
+
+## Deploy
+
+The demo needs a Postgres with pgvector, the API, and the web app.
+
+1. **Database:** create a free project on Neon or Supabase. Copy the connection string
+   (on Supabase use the *session pooler*, port 5432).
+2. **API (Render):** New > Blueprint, choose this repository. `render.yaml` sets up mock mode;
+   paste `DATABASE_URL` and `CORS_ORIGINS` when asked.
+3. **Web app (Vercel):** import the frontend repository and set `NEXT_PUBLIC_API_URL`.
+
+For real AI replies set `LLM_PROVIDER=gemini` and `GOOGLE_API_KEY`. A public demo with a real
+key lets any visitor spend your quota.

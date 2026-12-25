@@ -95,7 +95,10 @@ describe('PeopleController', () => {
 
     const result = await controller.findAllPepoleMentioned(req);
 
-    expect(mockPeopleService.findAllForUser).toHaveBeenCalledWith('user-1');
+    expect(mockPeopleService.findAllForUser).toHaveBeenCalledWith(
+      'user-1',
+      undefined,
+    );
     expect(result).toEqual(expected);
   });
 

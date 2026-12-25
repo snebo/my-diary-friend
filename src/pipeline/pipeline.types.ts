@@ -18,4 +18,5 @@ export interface PipelineState {
   text: string;
   extracted: ExtractedData | null;
   errors: string[];
+  embedOriginal?: boolean;
 }

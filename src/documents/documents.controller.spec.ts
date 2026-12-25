@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AuthGuard } from '../auth/auth.guard';
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
+import { ThrottlerGuard } from '@nestjs/throttler';
 
 describe('DocumentsController', () => {
   let controller: DocumentsController;
@@ -26,6 +27,8 @@ describe('DocumentsController', () => {
       ],
     })
       .overrideGuard(AuthGuard)
+      .useValue(mockAuthGuard)
+      .overrideGuard(ThrottlerGuard)
       .useValue(mockAuthGuard)
       .compile();
 

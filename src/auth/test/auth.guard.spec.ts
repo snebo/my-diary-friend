@@ -61,9 +61,7 @@ describe('AuthGuard', () => {
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
 
-    expect(jwtService.verifyAsync).toHaveBeenCalledWith('valid-token', {
-      secret: expect.any(String),
-    });
+    expect(jwtService.verifyAsync).toHaveBeenCalledWith('valid-token');
 
     expect((request as any).user).toEqual(payload);
   });

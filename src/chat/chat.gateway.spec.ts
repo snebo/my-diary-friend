@@ -15,6 +15,8 @@ describe('ChatGateway', () => {
 
   const mockConversationsService = {
     addMessage: jest.fn(),
+    getOwned: jest.fn(),
+    listMessages: jest.fn().mockResolvedValue([]),
   };
 
   const mockLlmService = {
@@ -34,7 +36,7 @@ describe('ChatGateway', () => {
       id: 'socket-1',
       data: {},
       handshake: {
-        query: {},
+        auth: {},
         headers: {},
       },
       emit: jest.fn(),
@@ -51,6 +53,7 @@ describe('ChatGateway', () => {
     );
 
     jest.clearAllMocks();
+    mockConversationsService.listMessages.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -66,9 +69,9 @@ describe('ChatGateway', () => {
       expect(client.disconnect).toHaveBeenCalled();
     });
 
-    it('should authenticate and store socket when token is valid from query', async () => {
+    it('should authenticate and store socket when token is sent in the auth payload', async () => {
       const client = makeClient();
-      client.handshake.query.token = 'valid-token';
+      client.handshake.auth.token = 'valid-token';
 
       mockJwtService.verifyAsync.mockResolvedValue({ sub: 'user-1' });
 
@@ -96,7 +99,7 @@ describe('ChatGateway', () => {
 
     it('should disconnect on invalid token', async () => {
       const client = makeClient();
-      client.handshake.query.token = 'bad-token';
+      client.handshake.auth.token = 'bad-token';
 
       mockJwtService.verifyAsync.mockRejectedValue(new Error('bad jwt'));
 
@@ -210,6 +213,7 @@ describe('ChatGateway', () => {
 
       expect(client.emit).toHaveBeenCalledWith('chat:ack', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         status: 'processing',
       });
 
@@ -221,15 +225,18 @@ describe('ChatGateway', () => {
 
       expect(mockLlmService.streamChat).toHaveBeenCalledWith(
         dto.content,
-        'retrieved context',
+        { context: { combined: 'retrieved context' }, meta: { sources: 2 } },
+        [],
       );
 
       expect(client.emit).toHaveBeenCalledWith('chat:chunk', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         chunk: 'Hi ',
       });
       expect(client.emit).toHaveBeenCalledWith('chat:chunk', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         chunk: 'there',
       });
 
@@ -247,7 +254,9 @@ describe('ChatGateway', () => {
 
       expect(client.emit).toHaveBeenCalledWith('chat:complete', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         messageId: 'msg-assistant-1',
+        metadata: undefined,
         content: 'Hi there',
       });
     });
@@ -276,6 +285,7 @@ describe('ChatGateway', () => {
 
       expect(client.emit).toHaveBeenCalledWith('chat:error', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         message: 'Error during generation',
       });
     });
@@ -292,6 +302,7 @@ describe('ChatGateway', () => {
 
       expect(client.emit).toHaveBeenCalledWith('chat:error', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         message: 'Failed to process message',
       });
     });
@@ -333,38 +344,42 @@ describe('ChatGateway', () => {
       );
       expect(client.emit).toHaveBeenCalledWith('chat:complete', {
         requestId: dto.requestId,
+        conversationId: dto.conversationId,
         messageId: 'msg-assistant-1',
+        metadata: undefined,
         content: 'done',
       });
     });
   });
 
-  describe('extractToken', () => {
-    it('should return token from query first', () => {
+  describe('authorisation', () => {
+    const dto = {
+      conversationId: '22222222-2222-2222-2222-222222222222',
+      content: 'Hello',
+      requestId: 'req-2',
+    };
+
+    it('writes nothing into a conversation the user does not own', async () => {
       const client = makeClient();
-      client.handshake.query.token = 'query-token';
-      client.handshake.headers.authorization = 'Bearer header-token';
+      client.data.userId = 'user-2';
+      mockConversationsService.getOwned.mockRejectedValueOnce(
+        new Error('Conversation not found'),
+      );
 
-      const result = (gateway as any).extractToken(client);
+      await gateway.handleChatSend(client, dto as any);
 
-      expect(result).toBe('query-token');
+      expect(mockConversationsService.addMessage).not.toHaveBeenCalled();
+      expect(mockRetrievalService.getContext).not.toHaveBeenCalled();
     });
 
-    it('should return token from bearer header', () => {
+    it('ignores a token in the query string', async () => {
       const client = makeClient();
-      client.handshake.headers.authorization = 'Bearer header-token';
+      client.handshake.query = { token: 'valid-token' };
 
-      const result = (gateway as any).extractToken(client);
+      await gateway.handleConnection(client);
 
-      expect(result).toBe('header-token');
-    });
-
-    it('should return undefined when no token exists', () => {
-      const client = makeClient();
-
-      const result = (gateway as any).extractToken(client);
-
-      expect(result).toBeUndefined();
+      expect(client.disconnect).toHaveBeenCalled();
+      expect(mockJwtService.verifyAsync).not.toHaveBeenCalled();
     });
   });
 });

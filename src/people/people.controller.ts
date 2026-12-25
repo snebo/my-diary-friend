@@ -6,6 +6,9 @@ import {
   Param,
   Patch,
   Query,
+  Delete,
+  ParseUUIDPipe,
+  NotFoundException,
   UseGuards,
   Request,
 } from '@nestjs/common';
@@ -29,21 +32,28 @@ export class PeopleController {
   }
 
   @Get(':id')
-  findById(@Param('id') id: string, @Request() req: any) {
-    return this.peopleService.findById(id, req.user.sub);
+  async findById(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    const person = await this.peopleService.findById(id, req.user.sub);
+    if (!person) throw new NotFoundException('Person not found');
+    return person;
   }
 
   @Get('')
-  findAllPepoleMentioned(@Request() req: any) {
-    return this.peopleService.findAllForUser(req.user.sub);
+  findAllPepoleMentioned(@Request() req: any, @Query('q') q?: string) {
+    return this.peopleService.findAllForUser(req.user.sub, q);
   }
 
   @Patch(':id')
   update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Request() req: any,
     @Body() dto: UpdatePersonDto,
   ) {
     return this.peopleService.update(id, req.user.sub, dto);
+  }
+
+  @Delete(':id')
+  remove(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    return this.peopleService.remove(id, req.user.sub);
   }
 }

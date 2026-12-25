@@ -4,6 +4,8 @@ import {
   Post,
   Body,
   Param,
+  Delete,
+  ParseUUIDPipe,
   UseGuards,
   Request,
 } from '@nestjs/common';
@@ -30,7 +32,12 @@ export class MemoriesController {
   }
 
   @Get('entity/:id')
-  findByEntity(@Param('id') id: string, @Request() req: any) {
+  findByEntity(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
     return this.memoriesService.findByEntity(id, req.user.sub);
+  }
+
+  @Delete(':id')
+  remove(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    return this.memoriesService.remove(id, req.user.sub);
   }
 }

@@ -109,11 +109,13 @@ export class RetrievalService {
       const rows = await this.withTimeout(
         query.getRawMany(),
         RetrievalService.SEARCH_TIMEOUT_MS,
-        'Vector search timed out'
+        'Vector search timed out',
       );
 
       const duration = performance.now() - start;
-      this.logger.debug(`Vector search completed in ${duration.toFixed(2)}ms. Found ${rows.length} results.`);
+      this.logger.debug(
+        `Vector search completed in ${duration.toFixed(2)}ms. Found ${rows.length} results.`,
+      );
 
       return rows.map((row) => ({
         id: row.id ?? null,
@@ -159,9 +161,12 @@ export class RetrievalService {
     } catch (error: any) {
       isFallback = true;
       fallbackReason = error?.message || 'Retrieval failure';
-      this.logger.warn(`Semantic retrieval fallback triggered: ${fallbackReason}`);
+      this.logger.warn(
+        `Semantic retrieval fallback triggered: ${fallbackReason}`,
+      );
 
-      const messages = await this.conversationsService.listMessages(conversation_id);
+      const messages =
+        await this.conversationsService.listMessages(conversation_id);
       semanticResults = messages
         .slice(-RetrievalService.FALLBACK_MESSAGE_COUNT)
         .map((m: any, index: number) => ({
@@ -211,9 +216,15 @@ export class RetrievalService {
     };
   }
 
-  private async detectMentionedPeople(user_id: string, text: string): Promise<Person[]> {
+  private async detectMentionedPeople(
+    user_id: string,
+    text: string,
+  ): Promise<Person[]> {
     try {
-      const people = await this.peopleService.findMentionedPeople(user_id, text);
+      const people = await this.peopleService.findMentionedPeople(
+        user_id,
+        text,
+      );
       return people.slice(0, RetrievalService.MAX_PEOPLE);
     } catch (error: any) {
       this.logger.error(`Person lookup failed: ${error.message}`);
@@ -225,7 +236,10 @@ export class RetrievalService {
     if (results.length === 0) return 'No relevant history found.';
     return results
       .map((result, index) => {
-        const content = this.truncate(result.content, RetrievalService.MAX_SEMANTIC_ITEM_CHARS);
+        const content = this.truncate(
+          result.content,
+          RetrievalService.MAX_SEMANTIC_ITEM_CHARS,
+        );
         return `[Snippet #${index + 1} | Source: ${result.source_type}] ${content}`;
       })
       .join('\n');
@@ -244,12 +258,19 @@ export class RetrievalService {
       .join('\n');
   }
 
-  private buildCombinedContext(semanticSnippets: string, peopleFacts: string): string {
+  private buildCombinedContext(
+    semanticSnippets: string,
+    peopleFacts: string,
+  ): string {
     const combined = `RELEVANT MEMORIES:\n${semanticSnippets}\n\nKNOWN PEOPLE FACTS:\n${peopleFacts}`;
     return this.truncate(combined, RetrievalService.MAX_CONTEXT_CHARS);
   }
 
-  private async withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    ms: number,
+    message: string,
+  ): Promise<T> {
     let timeoutId: NodeJS.Timeout;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeoutId = setTimeout(() => reject(new Error(message)), ms);
@@ -261,18 +282,22 @@ export class RetrievalService {
 
   private toMetadataObject(value: unknown): Record<string, any> {
     if (!value) return {};
-    if (typeof value === 'object' && !Array.isArray(value)) return value as Record<string, any>;
+    if (typeof value === 'object' && !Array.isArray(value))
+      return value as Record<string, any>;
     if (typeof value === 'string') {
       try {
         const parsed = JSON.parse(value);
         if (parsed && typeof parsed === 'object') return parsed;
-      } catch { return { raw: value }; }
+      } catch {
+        return { raw: value };
+      }
     }
     return {};
   }
 
   private normalizeFacts(facts: unknown): string[] {
-    if (Array.isArray(facts)) return facts.map(f => String(f)).filter(Boolean);
+    if (Array.isArray(facts))
+      return facts.map((f) => String(f)).filter(Boolean);
     if (typeof facts === 'string') return [facts];
     return [];
   }

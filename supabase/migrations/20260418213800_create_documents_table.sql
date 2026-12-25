@@ -18,6 +18,7 @@ ALTER TABLE public.message_embeddings
 -- 3. RLS for documents
 ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can access their own documents" ON public.documents;
 CREATE POLICY "Users can access their own documents" ON public.documents 
   FOR ALL USING (user_id::text = current_setting('app.current_user_id', true) OR user_id = auth.uid());
 

@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS public.conversation_messages (
 );
 
 -- Add message_id FK to message_embeddings
-ALTER TABLE public.message_embeddings 
+ALTER TABLE public.message_embeddings
+  DROP CONSTRAINT IF EXISTS fk_message_embeddings_message_id;
+ALTER TABLE public.message_embeddings
   ADD CONSTRAINT fk_message_embeddings_message_id 
   FOREIGN KEY (message_id) REFERENCES public.conversation_messages(id) ON DELETE SET NULL;
 

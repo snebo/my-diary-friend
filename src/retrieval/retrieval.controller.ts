@@ -1,26 +1,35 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Post, Request, UseGuards } from '@nestjs/common';
+import { IsNotEmpty, IsString, IsUUID, MaxLength } from 'class-validator';
+import { AuthGuard } from '../auth/auth.guard';
+import { ConversationsService } from '../conversations/conversations.service';
 import { RetrievalService } from './retrieval.service';
-import { IsString } from 'class-validator';
 
 export class ContextDTO {
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(4000)
   text!: string;
 
-  @IsString()
+  @IsUUID()
   conversation_id!: string;
-
-  @IsString()
-  user_id!: string;
 }
 
 @Controller('retrieval')
+@UseGuards(AuthGuard)
 export class RetrievalController {
-  constructor(private readonly retrievalService: RetrievalService) {}
+  constructor(
+    private readonly retrievalService: RetrievalService,
+    private readonly conversationsService: ConversationsService,
+  ) {}
 
   @Post('context')
-  async getContext(@Body() body: ContextDTO) {
+  async getContext(@Request() req: any, @Body() body: ContextDTO) {
+    await this.conversationsService.getOwned(
+      body.conversation_id,
+      req.user.sub,
+    );
     return this.retrievalService.getContext(
-      body.user_id,
+      req.user.sub,
       body.conversation_id,
       body.text,
     );

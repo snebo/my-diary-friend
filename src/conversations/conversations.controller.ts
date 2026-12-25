@@ -4,6 +4,8 @@ import {
   Post,
   Body,
   Param,
+  Delete,
+  ParseUUIDPipe,
   UseGuards,
   Request,
 } from '@nestjs/common';
@@ -27,17 +29,29 @@ export class ConversationsController {
     );
   }
 
+  @Get()
+  listAllconversations(@Request() req: any) {
+    return this.conversationsService.getAllConversations(req.user.sub);
+  }
+
   @Get(':id')
-  findOne(@Param('id') id: string) {
+  async findOne(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    await this.conversationsService.getOwned(id, req.user.sub);
     return this.conversationsService.getConversationById(id);
   }
 
+  @Delete(':id')
+  remove(@Param('id', ParseUUIDPipe) id: string, @Request() req: any) {
+    return this.conversationsService.deleteConversation(id, req.user.sub);
+  }
+
   @Post(':id/messages')
-  addMessage(
-    @Param('id') id: string,
+  async addMessage(
+    @Param('id', ParseUUIDPipe) id: string,
     @Request() req: any,
     @Body() dto: CreateMessageDto,
   ) {
+    await this.conversationsService.getOwned(id, req.user.sub);
     return this.conversationsService.addMessage(
       id,
       req.user.sub,
@@ -48,12 +62,11 @@ export class ConversationsController {
   }
 
   @Get(':id/messages')
-  listMessages(@Param('id') id: string) {
+  async listMessages(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Request() req: any,
+  ) {
+    await this.conversationsService.getOwned(id, req.user.sub);
     return this.conversationsService.listMessages(id);
-  }
-
-  @Get('/')
-  listAllconversations(@Request() req: any) {
-    return this.conversationsService.getAllConversations(req.user.sub);
   }
 }

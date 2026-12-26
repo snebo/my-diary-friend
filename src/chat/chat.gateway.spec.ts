@@ -20,6 +20,7 @@ describe('ChatGateway', () => {
   };
 
   const mockLlmService = {
+    serverIsMock: true,
     streamChat: jest.fn(),
   };
 
@@ -247,6 +248,7 @@ describe('ChatGateway', () => {
         'assistant',
         'Hi there',
         {
+          author: 'simulated',
           requestId: dto.requestId,
           retrieval_meta: { sources: 2 },
         },

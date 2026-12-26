@@ -18,6 +18,11 @@ import {
   trimHistory,
   worthExtracting,
 } from './token-budget';
+import { currentUserKey } from './user-key';
+
+// Google limits the 2.5 models to accounts that already used them, so a new
+// visitor's key needs a current one.
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
 const extractionSchema = z.object({
   people: z
@@ -37,25 +42,43 @@ const extractionSchema = z.object({
 @Injectable()
 export class LlmService implements OnModuleInit {
   private readonly logger = new Logger(LlmService.name);
-  private model?: ChatGoogle;
-  private extractionModel?: ChatGoogle;
+  private serverModel?: ChatGoogle;
+  private serverExtractionModel?: ChatGoogle;
   private chatPrompt!: ChatPromptTemplate;
   private dailyLimit!: DailyCallLimit;
 
   constructor(private readonly configService: ConfigService) {}
 
-  get isMock(): boolean {
+  /** True when the server itself has no model to call. */
+  get serverIsMock(): boolean {
     return this.configService.get<string>('LLM_PROVIDER') === 'mock';
   }
 
-  onModuleInit() {
-    if (this.isMock) return;
+  /** True when this request gets simulated replies. */
+  get isMock(): boolean {
+    return !currentUserKey() && this.serverIsMock;
+  }
 
+  get modelName(): string {
+    return this.configService.get<string>('GOOGLE_MODEL_NAME') || DEFAULT_MODEL;
+  }
+
+  /** Asks Google whether a key can see the model; costs no tokens. */
+  async checkKey(key: string): Promise<number> {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.modelName)}`,
+      {
+        headers: { 'x-goog-api-key': key },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    return response.status;
+  }
+
+  onModuleInit() {
     this.dailyLimit = new DailyCallLimit(
       Number(this.configService.get('LLM_DAILY_CALL_LIMIT') ?? 500),
     );
-    this.model = this.createModel(700);
-    this.extractionModel = this.createModel(4096);
 
     // Define the prompt template with system and user messages
     this.chatPrompt = ChatPromptTemplate.fromMessages([
@@ -76,12 +99,30 @@ export class LlmService implements OnModuleInit {
     ]);
   }
 
-  private createModel(maxOutputTokens: number): ChatGoogle {
-    const model =
-      this.configService.get<string>('GOOGLE_MODEL_NAME') ||
-      'gemini-2.5-flash-lite';
+  /**
+   * The visitor's key when the request has one (never cached), otherwise the
+   * server's key, which counts against the server's daily limit.
+   */
+  private modelFor(purpose: 'chat' | 'extraction'): ChatGoogle {
+    const maxTokens = purpose === 'chat' ? 700 : 4096;
+    const userKey = currentUserKey();
+    if (userKey) return this.createModel(userKey, maxTokens);
+
+    this.dailyLimit.take();
+    const serverKey = () =>
+      this.configService.getOrThrow<string>('GOOGLE_API_KEY');
+    return purpose === 'chat'
+      ? (this.serverModel ??= this.createModel(serverKey(), maxTokens))
+      : (this.serverExtractionModel ??= this.createModel(
+          serverKey(),
+          maxTokens,
+        ));
+  }
+
+  private createModel(apiKey: string, maxOutputTokens: number): ChatGoogle {
+    const model = this.modelName;
     return new ChatGoogle({
-      apiKey: this.configService.getOrThrow<string>('GOOGLE_API_KEY'),
+      apiKey,
       model,
       maxOutputTokens,
       // Every retry uses quota, so allow at most one.
@@ -119,9 +160,8 @@ export class LlmService implements OnModuleInit {
               await new Promise((resolve) => setTimeout(resolve, 15));
             }
           } else {
-            this.dailyLimit.take();
             const recent = trimHistory(history);
-            const chain = this.chatPrompt.pipe(this.model!);
+            const chain = this.chatPrompt.pipe(this.modelFor('chat'));
             const stream = await chain.stream({
               input,
               retrieval_context: compactContext(input, retrieval, recent),
@@ -150,8 +190,7 @@ export class LlmService implements OnModuleInit {
   async generateCompletion(input: string): Promise<string> {
     if (this.isMock) return mockSummary(input);
 
-    this.dailyLimit.take();
-    const response = await this.model!.invoke(input);
+    const response = await this.modelFor('chat').invoke(input);
     return response.content as string;
   }
 
@@ -169,7 +208,6 @@ export class LlmService implements OnModuleInit {
         key_facts: [],
       };
     }
-    this.dailyLimit.take();
 
     const prompt = ChatPromptTemplate.fromMessages([
       [
@@ -179,7 +217,7 @@ export class LlmService implements OnModuleInit {
       ['user', '{input}'],
     ]);
     const chain = prompt.pipe(
-      this.extractionModel!.withStructuredOutput(extractionSchema),
+      this.modelFor('extraction').withStructuredOutput(extractionSchema),
     );
     return (await chain.invoke({ input: text })) as ExtractedData;
   }

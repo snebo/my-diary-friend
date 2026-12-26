@@ -13,6 +13,12 @@ import { JwtService } from '@nestjs/jwt';
 import { ConversationsService } from '../conversations/conversations.service';
 import { LlmService } from '../llm/llm.service';
 import { LlmLimitError } from '../llm/token-budget';
+import {
+  currentUserKey,
+  redactKey,
+  runWithUserKey,
+  userKeyError,
+} from '../llm/user-key';
 import { RetrievalService } from '../retrieval/retrieval.service';
 import { PipelineService } from '../pipeline/pipeline.service';
 import {
@@ -45,6 +51,12 @@ class ChatSendDto {
   @IsObject()
   @IsOptional()
   metadata?: any;
+
+  /** The visitor's own Gemini key. Used for this message and then dropped. */
+  @IsString()
+  @IsOptional()
+  @MaxLength(200)
+  apiKey?: string;
 }
 
 // CORS origins are applied by the adapter in app.setup.ts.
@@ -114,6 +126,10 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() dto: ChatSendDto,
   ) {
+    return runWithUserKey(dto.apiKey, () => this.reply(client, dto));
+  }
+
+  private async reply(client: Socket, dto: ChatSendDto) {
     // The client may send before the connection handler has finished.
     const userId = client.data.userId ?? (await this.authenticate(client));
     const fail = (message: string) =>
@@ -148,7 +164,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.pipelineService
         .processMessage(userId, dto.conversationId, dto.content, userMsg.id)
         .catch((err) =>
-          this.logger.error(`Async pipeline trigger failed: ${err.message}`),
+          this.logger.error(
+            `Async pipeline trigger failed: ${redactKey(err.message)}`,
+          ),
         );
 
       client.emit('chat:ack', {
@@ -165,6 +183,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       );
 
       // 4. Start AI Streaming with Context
+      const author = currentUserKey()
+        ? 'your-key'
+        : this.llmService.serverIsMock
+          ? 'simulated'
+          : 'server';
       let fullResponse = '';
 
       this.llmService
@@ -193,6 +216,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
               {
                 requestId: dto.requestId,
                 retrieval_meta: retrievalResult.meta,
+                author,
               },
             );
 
@@ -210,16 +234,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
             );
           },
           error: (err) => {
-            this.logger.error(`Stream error: ${err.message}`);
+            this.logger.error(`Stream error: ${redactKey(err.message)}`);
             fail(
               err instanceof LlmLimitError
                 ? err.message
-                : 'Error during generation',
+                : (userKeyError(err) ?? 'Error during generation'),
             );
           },
         });
     } catch (error: any) {
-      this.logger.error(`Failed to handle chat:send: ${error.message}`);
+      this.logger.error(
+        `Failed to handle chat:send: ${redactKey(error.message)}`,
+      );
       fail('Failed to process message');
     }
   }

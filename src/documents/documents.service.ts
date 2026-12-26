@@ -12,6 +12,7 @@ import { ConversationsService } from '../conversations/conversations.service';
 import { EmbeddingsService } from '../embeddings/embeddings.service';
 import { PipelineService } from '../pipeline/pipeline.service';
 import { LlmService } from '../llm/llm.service';
+import { redactKey, userKeyError } from '../llm/user-key';
 import { ChatGateway } from '../chat/chat.gateway';
 import { createHash } from 'crypto';
 import { performance } from 'perf_hooks';
@@ -181,12 +182,13 @@ export class DocumentsService {
     } catch (error: any) {
       const duration = (performance.now() - start).toFixed(2);
       this.logger.error(
-        `Document processing failed after ${duration}ms: ${error.message}`,
+        `Document processing failed after ${duration}ms: ${redactKey(error.message)}`,
       );
       this.chatGateway.emitToUser(userId, 'chat:error', {
         requestId: `doc-upload-${doc.id}`,
         conversationId,
-        message: `Failed to process document: ${doc.name}`,
+        message:
+          userKeyError(error) ?? `Failed to process document: ${doc.name}`,
       });
     }
   }

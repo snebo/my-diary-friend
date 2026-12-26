@@ -128,3 +128,15 @@ The demo needs a Postgres with pgvector, the API, and the web app.
 
 For real AI replies set `LLM_PROVIDER=gemini` and `GOOGLE_API_KEY`. A public demo with a real
 key lets any visitor spend your quota.
+
+## Bring your own Gemini key
+
+The hosted demo runs with `LLM_PROVIDER=mock`, so it costs its owner nothing. A
+signed-in visitor can add their own Gemini key in the web app under "AI replies".
+
+- The key is kept in the visitor's browser and sent with each message and upload
+  (`apiKey` on `chat:send`, the `x-gemini-key` header over HTTP).
+- The API holds it in memory for that request only. It is not stored or logged.
+- Without a key, replies are simulated. The server's `GOOGLE_API_KEY` is only
+  used when the server is run with `LLM_PROVIDER=gemini`; leave it unset on a
+  public demo.

@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { StateGraph, START, END } from '@langchain/langgraph';
 import { LlmService } from '../llm/llm.service';
+import { redactKey } from '../llm/user-key';
 import { PeopleService } from '../people/people.service';
 import { MemoriesService } from '../memories/memories.service';
 import { ConversationsService } from '../conversations/conversations.service';
@@ -71,11 +72,11 @@ export class PipelineService implements OnModuleInit {
     } catch (error: any) {
       const duration = (performance.now() - start).toFixed(2);
       this.logger.error(
-        `Extraction node failed after ${duration}ms: ${error.message}`,
+        `Extraction node failed after ${duration}ms: ${redactKey(error.message)}`,
       );
       return {
         extracted: null,
-        errors: [`Extraction failed: ${error.message}`],
+        errors: [`Extraction failed: ${redactKey(error.message)}`],
       };
     }
   }

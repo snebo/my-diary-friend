@@ -8,11 +8,13 @@ import {
   Request,
   ParseUUIDPipe,
   BadRequestException,
+  Headers,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { DocumentsService } from './documents.service';
 import { AuthGuard } from '../auth/auth.guard';
+import { runWithUserKey, USER_KEY_HEADER } from '../llm/user-key';
 
 @Controller('conversations')
 @UseGuards(AuthGuard)
@@ -42,6 +44,7 @@ export class DocumentsController {
     @Param('conversationId', ParseUUIDPipe) conversationId: string,
     @Request() req: any,
     @UploadedFile() file: Express.Multer.File,
+    @Headers(USER_KEY_HEADER) userKey?: string,
   ) {
     if (!file) {
       throw new BadRequestException('No file uploaded');
@@ -51,10 +54,8 @@ export class DocumentsController {
 
     // Trigger async processing
     // We return early to the user, but processing continues in background
-    return this.documentsService.processDocumentUpload(
-      userId,
-      conversationId,
-      file,
+    return runWithUserKey(userKey, () =>
+      this.documentsService.processDocumentUpload(userId, conversationId, file),
     );
   }
 }

@@ -27,7 +27,7 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-mock}
       EMBEDDINGS_PROVIDER: ${EMBEDDINGS_PROVIDER:-hash}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
-      GOOGLE_MODEL_NAME: ${GOOGLE_MODEL_NAME:-gemini-2.5-flash-lite}
+      GOOGLE_MODEL_NAME: ${GOOGLE_MODEL_NAME:-gemini-3.5-flash-lite}
       DEMO_MODE: ${DEMO_MODE:-true}
 
 volumes:

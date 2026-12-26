@@ -17,7 +17,8 @@ describe('requests sent to Gemini', () => {
 
   it('caps output, turns thinking off and does not retry in a loop', async () => {
     const service = new LlmService({
-      get: () => undefined,
+      get: (name: string) =>
+        name === 'GOOGLE_MODEL_NAME' ? 'gemini-2.5-flash-lite' : undefined,
       getOrThrow: () => 'fake-key',
     } as never);
     service.onModuleInit();

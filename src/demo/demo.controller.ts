@@ -14,7 +14,10 @@ export class DemoController {
   /** Lets the frontend decide whether to offer the demo. */
   @Get('config')
   config() {
-    return { demo: isDemoMode(), simulatedReplies: this.llmService.isMock };
+    return {
+      demo: isDemoMode(),
+      simulatedReplies: this.llmService.serverIsMock,
+    };
   }
 
   @Post('session')
